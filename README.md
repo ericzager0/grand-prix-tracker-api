@@ -39,6 +39,7 @@ src/
     │       ├── flight/                            ← Vuelos
     │       ├── payment/                           ← Métodos de pago y cobro (simulado)
     │       ├── booking/                           ← Checkout: CheckoutFacade + reservas
+    │       ├── notification/                      ← Notificaciones in-app y envío de emails de confirmación
     │       ├── user/                              ← Clientes
     │       ├── auth/                              ← Seguridad: valida el JWT de Supabase Auth (SecurityConfig + respuestas 401/403)
     │       │
@@ -259,6 +260,7 @@ shared/
 La carpeta [`docs/`](./docs/) contiene documentación técnica adicional:
 
 - [`docs/api.md`](./docs/api.md) — Referencia de endpoints: qué recibe, qué devuelve y qué hace cada uno, cómo encadenarlos en el wizard de compra y datos de prueba. **Punto de partida para quien trabaje en el frontend.**
+- [`docs/openapi.yaml`](./docs/openapi.yaml) — Especificación OpenAPI 3.0.3 de la API REST del Backend Core.
 - [`docs/db.md`](./docs/db.md) — Esquema de la base de datos (Supabase / PostgreSQL).
 - [`docs/checkout.md`](./docs/checkout.md) — Compra de paquetes: reglas de negocio, arquitectura y limitaciones.
 - [`docs/seguridad.md`](./docs/seguridad.md) — Qué se hizo en seguridad, por qué, y qué tiene que tener en cuenta el equipo.

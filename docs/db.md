@@ -4,7 +4,7 @@ Base de datos PostgreSQL alojada en Supabase. Todas las tablas usan `uuid` como 
 
 RLS (Row Level Security) está **habilitado en todas las tablas**. La única política es una de lectura sobre `clientes` para el rol `authenticated` (cada usuario ve solo su fila); no hay políticas de escritura en ninguna tabla. Con la clave pública de Supabase no se puede escribir nada, y el front no lee ni escribe tablas directamente: todo pasa por la API. El backend no se ve afectado porque se conecta con el usuario `postgres`, que ignora RLS. No agregar políticas de escritura: los datos se modifican solo por la API, que es la que valida.
 
-No hay triggers ni funciones propias en el esquema `public`.
+No hay triggers ni funciones propias en el esquema `public`; existe el trigger [`src/main/resources/db/auth_clientes_trigger.sql`](../src/main/resources/db/auth_clientes_trigger.sql) sobre `auth.users` para sincronizar automáticamente `public.clientes` al registrarse un usuario.
 
 ## Diagrama de dominios
 
@@ -256,7 +256,7 @@ Referenciada por: `reserva_detalle_entradas.id_reserva`, `reserva_detalle_hotele
 
 ### `notificaciones`
 
-Tabla creada por otro integrante del equipo. El backend todavía no la usa (no tiene entidad ni endpoints).
+Tabla integrada en el backend mediante el feature `notification/` y expuesta a través de los endpoints protegidos `/notifications/**` (listado, conteo de no leídas, creación y marcado de lectura).
 
 | Columna | Tipo | Detalle |
 |---|---|---|

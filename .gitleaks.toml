@@ -1,0 +1,14 @@
+title = "Gitleaks configuration for Grand Prix Tracker Backend Core"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Falsos positivos documentados de configuración local de desarrollo, colección Postman y fixtures de test"
+paths = [
+  '''^src/main/resources/application-local\.properties$''',
+  '''^docker-compose\.yml$''',
+  '''^README\.md$''',
+  '''^src/test/.*$''',
+  '''^postman/.*$'''
+]
