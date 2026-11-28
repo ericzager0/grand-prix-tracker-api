@@ -58,7 +58,76 @@ Cada feature sigue la estructura `controller/`, `service/`, `repository/`, `mode
 
 ---
 
-## Correr en local
+## Levantar todo el sistema (un solo comando)
+
+Levanta el sistema completo en la máquina local: base de datos, backend, frontend y un mock del microservicio de ticketing. No hace falta ninguna contraseña ni configuración previa.
+
+### Requisitos
+
+- **Docker** con **Docker Compose 2.23 o más nuevo** (`docker compose version`).
+- Conexión a internet: el primer build descarga imágenes y dependencias, y el login usa Supabase Auth.
+- Los puertos `3000`, `8080`, `8089` y `5432` libres.
+
+### Comando
+
+```bash
+git clone https://github.com/ericzager0/grand-prix-tracker-api.git
+cd grand-prix-tracker-api
+docker compose up --build
+```
+
+La primera vez tarda varios minutos (compila el backend y el frontend). Está listo cuando el log muestra `Started GrandPrixTrackerApplication` (backend) y `Ready` (frontend).
+
+| Servicio | URL |
+|---|---|
+| Frontend | http://localhost:3000 (usar `localhost`, no `127.0.0.1`: CORS solo admite `localhost`) |
+| API REST | http://localhost:8080 (por ejemplo, `GET /events`) |
+| SOAP (WSDL) | http://localhost:8080/ws/events.wsdl |
+| Mock de ticketing (WireMock) | http://localhost:8089 |
+| Postgres | `localhost:5432`, base `grandprixtracker`, usuario `postgres`, contraseña `password` (solo local) |
+
+Para apagar: `Ctrl+C`, o `docker compose down` si se levantó con `-d`.
+
+### Usuario de demo
+
+Iniciar sesión en el frontend con `demo@grandprixtracker.test`. **La contraseña no está en el repo**: se entrega aparte, junto con la documentación del TP.
+
+El usuario existe en Supabase Auth y en la base local con el mismo id, y tiene una tarjeta guardada terminada en **4242**. Un usuario registrado desde el frontend local no tiene su fila en la base local, así que sus pantallas de perfil y reservas responden 404.
+
+Para probar una compra completa (entrada + hotel + vuelo), elegir un evento que no haya terminado y que tenga entradas y vuelos en los datos de prueba: hoy, **Abu Dabi (Yas Marina)**.
+
+### Qué es real y qué es simulado
+
+| Componente | En este entorno |
+|---|---|
+| Base de datos | **Local**, separada de Supabase. Esquema y catálogo exportados de Supabase ([`docker/db/`](./docker/db/)) más [`seed.sql`](./src/main/resources/db/seed.sql). Lo que se compre acá no afecta a producción. |
+| Login (Supabase Auth) | **Real**: el frontend inicia sesión contra Supabase y el backend valida el JWT con sus claves públicas. |
+| Microservicio de ticketing | **Mock** (WireMock): responde 200 con un código `MOCK-...`, salvo el Paddock Club de Las Vegas (`55555555-0000-4000-8000-000000000021`), que responde 409 por falta de stock. Así una compra local no descuenta stock en el sistema SOAP real. |
+| Emails de confirmación | **No se envían** (Brevo no está configurado). La compra funciona igual. |
+| Frontend | Se construye desde el repo [`grand-prix-tracker-web`](https://github.com/ericzager0/grand-prix-tracker-web) (rama `main`), sin modificarlo. |
+
+### Empezar de cero
+
+Los scripts de [`docker/db/`](./docker/db/) cargan la base solo la primera vez, con el volumen vacío. Para borrar la base local y volver a cargarla (por ejemplo, después de cambiar un `.sql`):
+
+```bash
+docker compose down -v
+docker compose up --build
+```
+
+### Problemas frecuentes
+
+| Síntoma | Solución |
+|---|---|
+| `permission denied while trying to connect to the docker API` | El usuario no está en el grupo `docker`: `sudo usermod -aG docker $USER` y cerrar sesión y volver a entrar (o `newgrp docker` en la terminal actual). |
+| Error en `configs` al levantar | Docker Compose es anterior a 2.23: actualizar Docker. |
+| `port is already allocated` | Otro proceso usa uno de los puertos: detenerlo (por ejemplo, otra Postgres local o el backend corriendo con Maven). |
+| Postgres no puede leer los `.sql` (`Permission denied`) en Linux con SELinux | Cambiar `:ro` por `:ro,z` en los volúmenes de `postgres` en `docker-compose.yml`. |
+| Perfil o reservas responden 404 "Cliente no encontrado" | Se inició sesión con un usuario que no es el de demo. |
+
+---
+
+## Correr en local (desarrollo)
 
 La app se conecta a la base de Supabase configurada en `application.properties`. Queda en `http://localhost:8080`.
 
@@ -70,12 +139,15 @@ export SPRING_DATASOURCE_PASSWORD='<contraseña de la base>'
 ./mvnw test
 ```
 
-Para trabajar sin Supabase se puede usar el perfil `local`, que apunta al Postgres de `docker-compose.yml` y no requiere la variable:
+Para trabajar sin Supabase se puede usar el perfil `local`, que apunta al Postgres de `docker-compose.yml` y no requiere la variable. Se levantan solo la base y el mock (el backend corre con Maven, así que el servicio `backend` del compose no tiene que estar levantado: usaría el mismo puerto 8080):
 
 ```bash
-docker compose up -d
+docker compose up -d postgres ticketing-mock
+export TICKETING_MICROSERVICE_URL=http://localhost:8089/api/microservicios/tickets/reservar
 ./mvnw spring-boot:run -Dspring-boot.run.profiles=local
 ```
+
+Sin `TICKETING_MICROSERVICE_URL`, el backend llama al microservicio de ticketing real y las compras descuentan stock en el sistema SOAP compartido.
 
 El proyecto apunta a **Java 25**. Con JDK 21 se puede compilar y testear igual, pasando `-Dmaven.compiler.release=21`:
 
@@ -176,7 +248,7 @@ shared/
 ## Tecnologías
 
 - **Java 25**
-- **Spring Boot 4.1.1**
+- **Spring Boot 4.1.2**
 - **Maven 3.9.11**
 - **PostgreSQL** (via Supabase)
 

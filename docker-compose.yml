@@ -1,17 +1,169 @@
+# ==========================================================================
+# Grand Prix Tracker: sistema completo en local con un solo comando
+#
+#   docker compose up --build
+#
+#   Front:            http://localhost:3000
+#   API REST / SOAP:  http://localhost:8080  (WSDL en /ws/events.wsdl)
+#   Mock de ticketing: http://localhost:8089  (WireMock)
+#   Postgres:         localhost:5432  (postgres / password)
+#
+# Solo afecta a la máquina local: Render despliega con el Dockerfile y Vercel
+# no usa Docker. El front se construye desde su repo público sin modificarlo,
+# y el microservicio de ticketing se reemplaza por un mock, así que una compra
+# local no descuenta stock en los sistemas reales.
+# Lo único externo es Supabase Auth (login y claves públicas del JWT).
+# ==========================================================================
+
+name: grand-prix-tracker
+
 services:
+
+  # ------------------------------------------------------------------------
+  # Base de datos local, separada de Supabase
+  # Los scripts de /docker-entrypoint-initdb.d corren por orden alfabético y
+  # solo la primera vez, con el volumen vacío. Para recrear la base desde
+  # cero: docker compose down -v
+  # ------------------------------------------------------------------------
   postgres:
-    image: postgres:16-alpine
-    container_name: grand-prix-tracker-db
+    # Misma versión mayor que Supabase: el esquema exportado lo exige.
+    image: postgres:17-alpine
     restart: unless-stopped
     environment:
       POSTGRES_DB: grandprixtracker
       POSTGRES_USER: postgres
+      # Credencial solo para la base local; es la misma que usa el perfil "local".
       POSTGRES_PASSWORD: password
     ports:
       - "5432:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
-      - ./src/main/resources/db/notifications_schema.sql:/docker-entrypoint-initdb.d/01_notifications.sql
+      - gpt-local-db:/var/lib/postgresql/data
+      # Roles y funciones "auth" de Supabase que usan las policies del esquema.
+      - ./docker/db/00_supabase_compat.sql:/docker-entrypoint-initdb.d/00_supabase_compat.sql:ro
+      # Esquema de "public" y datos del catálogo exportados de Supabase.
+      - ./docker/db/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./docker/db/02_catalogo.sql:/docker-entrypoint-initdb.d/02_catalogo.sql:ro
+      # Datos de prueba del repo: entradas, vuelos, clientes y tarjetas.
+      - ./src/main/resources/db/seed.sql:/docker-entrypoint-initdb.d/03_seed.sql:ro
+      # Usuario de demo (mismo UUID que en Supabase Auth).
+      - ./docker/db/04_demo.sql:/docker-entrypoint-initdb.d/04_demo.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d grandprixtracker"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  # ------------------------------------------------------------------------
+  # Mock del microservicio de ticketing (POST /api/microservicios/tickets/reservar)
+  # Responde lo mismo que el microservicio real:
+  #   - Paddock Club de Las Vegas (...000021) -> 409 sin stock
+  #   - cualquier otra entrada                -> 200 con código de confirmación
+  # ------------------------------------------------------------------------
+  ticketing-mock:
+    image: wiremock/wiremock:3.9.1
+    restart: unless-stopped
+    ports:
+      - "8089:8080"
+    configs:
+      - source: ticketing-reservar-ok
+        target: /home/wiremock/mappings/reservar-ok.json
+      - source: ticketing-reservar-sin-stock
+        target: /home/wiremock/mappings/reservar-sin-stock.json
+
+  # ------------------------------------------------------------------------
+  # Backend (Spring Boot), construido con el Dockerfile de este repo
+  # ------------------------------------------------------------------------
+  backend:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ticketing-mock:
+        condition: service_started
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/grandprixtracker
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: password
+      SPRING_JPA_HIBERNATE_DDL_AUTO: none
+      HIKARI_MAX_POOL_SIZE: "10"
+      TICKETING_MICROSERVICE_URL: http://ticketing-mock:8080/api/microservicios/tickets/reservar
+      TICKETING_CONNECT_TIMEOUT_SECONDS: "5"
+      TICKETING_READ_TIMEOUT_SECONDS: "5"
+      CORS_ALLOWED_ORIGINS: http://localhost:3000
+      # Sin BREVO_*: no se envían emails (la compra funciona igual).
+    ports:
+      - "8080:8080"
+
+  # ------------------------------------------------------------------------
+  # Frontend (Next.js), construido desde su repo público, sin cambios en él
+  # Las variables NEXT_PUBLIC_* se incrustan en el build, por eso son args.
+  # El navegador llama a la API en localhost:8080, publicada por "backend".
+  # ------------------------------------------------------------------------
+  frontend:
+    build:
+      context: https://github.com/ericzager0/grand-prix-tracker-web.git#main
+      dockerfile_inline: |
+        FROM node:24-alpine
+        WORKDIR /app
+        RUN corepack enable
+        COPY . .
+        RUN pnpm install --frozen-lockfile
+        ARG NEXT_PUBLIC_API_URL
+        ARG NEXT_PUBLIC_SUPABASE_URL
+        ARG NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+        ENV NEXT_TELEMETRY_DISABLED=1
+        RUN pnpm build
+        EXPOSE 3000
+        CMD ["pnpm", "start"]
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8080
+        NEXT_PUBLIC_SUPABASE_URL: https://zprznayvpeijjoiknird.supabase.co
+        # Clave "publishable" de Supabase: es pública por diseño (va al navegador).
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_m5sBuFM1Wa08D4Bo19_9Bg_0aE1E-5e
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "3000:3000"
 
 volumes:
-  pgdata:
+  gpt-local-db:
+
+configs:
+  ticketing-reservar-ok:
+    content: |
+      {
+        "priority": 10,
+        "request": {
+          "method": "POST",
+          "urlPath": "/api/microservicios/tickets/reservar"
+        },
+        "response": {
+          "status": 200,
+          "headers": { "Content-Type": "application/json" },
+          "transformers": ["response-template"],
+          "body": "{\"success\":true,\"message\":\"Reserva confirmada (mock)\",\"data\":{\"codigoConfirmacion\":\"MOCK-{{randomValue length=8 type='ALPHANUMERIC' uppercase=true}}\",\"idEntrada\":\"{{jsonPath request.body '$$.idEntrada'}}\",\"cantidad\":{{jsonPath request.body '$$.cantidad'}},\"estado\":\"CONFIRMADA\",\"mensaje\":\"Reserva simulada por WireMock\",\"fechaReserva\":\"{{now}}\"}}"
+        }
+      }
+  ticketing-reservar-sin-stock:
+    content: |
+      {
+        "priority": 1,
+        "request": {
+          "method": "POST",
+          "urlPath": "/api/microservicios/tickets/reservar",
+          "bodyPatterns": [
+            { "matchesJsonPath": "$$[?(@.idEntrada == '55555555-0000-4000-8000-000000000021')]" }
+          ]
+        },
+        "response": {
+          "status": 409,
+          "headers": { "Content-Type": "application/json" },
+          "jsonBody": {
+            "success": false,
+            "message": "Stock insuficiente en el sistema de ticketing (mock)",
+            "data": null
+          }
+        }
+      }
