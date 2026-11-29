@@ -264,5 +264,7 @@ La carpeta [`docs/`](./docs/) contiene documentación técnica adicional:
 - [`docs/db.md`](./docs/db.md) — Esquema de la base de datos (Supabase / PostgreSQL).
 - [`docs/checkout.md`](./docs/checkout.md) — Compra de paquetes: reglas de negocio, arquitectura y limitaciones.
 - [`docs/seguridad.md`](./docs/seguridad.md) — Qué se hizo en seguridad, por qué, y qué tiene que tener en cuenta el equipo.
+- [`docs/performance-y-zap.md`](./docs/performance-y-zap.md) — Guía y plantillas de evidencia para pruebas de carga (k6), escaneos dinámicos (OWASP ZAP) y estabilidad de CI.
+- [`docs/DECLARACION_USO_IA.md`](./docs/DECLARACION_USO_IA.md) — Declaración formal de uso de IA, gobernanza, bitácora de errores corregidos y roadmap SDLC (Eje E + G8).
 
 A medida que crezca el proyecto, se van a ir sumando ahí documentos explicando la lógica de negocio de cada feature y decisiones de arquitectura relevantes.
