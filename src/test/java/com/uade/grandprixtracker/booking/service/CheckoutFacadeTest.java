@@ -27,6 +27,7 @@ import com.uade.grandprixtracker.payment.dto.PagoRequestDto;
 import com.uade.grandprixtracker.payment.model.MetodoPago;
 import com.uade.grandprixtracker.payment.service.PaymentService;
 import com.uade.grandprixtracker.shared.exception.ResourceNotFoundException;
+import com.uade.grandprixtracker.shared.exception.ServicioExternoException;
 import com.uade.grandprixtracker.shared.exception.StockInsuficienteException;
 import com.uade.grandprixtracker.ticket.client.TicketingMicroserviceClient;
 import com.uade.grandprixtracker.ticket.model.EntradaGrada;
@@ -345,5 +346,63 @@ class CheckoutFacadeTest {
         verify(reservaRepository).save(guardada.capture());
         assertTrue(guardada.getValue().isIncluyeTransporte());
         assertEquals(new BigDecimal("380.00"), guardada.getValue().getTotalUsd());
+    }
+
+    @Test
+    void checkout_FallaDespuesDeReservarEnSoap_CompensaEntradasConIdempotencyKeyDeterministica() {
+        stubClienteYEvento();
+        when(paymentService.cobrar(cliente, pago)).thenReturn(metodoPago);
+
+        UUID idEntrada1 = UUID.fromString("00000000-0000-0000-0000-000000000001");
+        UUID idEntrada2 = UUID.fromString("00000000-0000-0000-0000-000000000002");
+        UUID idHabitacion = UUID.randomUUID();
+        EntradaGrada entrada1 = new EntradaGrada(idEntrada1, idEvento, "Tribuna A", new BigDecimal("350.00"), 10, "General");
+        EntradaGrada entrada2 = new EntradaGrada(idEntrada2, idEvento, "Tribuna B", new BigDecimal("450.00"), 10, "VIP");
+
+        when(ticketService.reservar(idEvento, idEntrada1, 2)).thenReturn(entrada1);
+        when(ticketService.reservar(idEvento, idEntrada2, 1)).thenReturn(entrada2);
+        when(hotelService.reservar(idCiudad, idHabitacion))
+                .thenThrow(new StockInsuficienteException("Sin habitaciones disponibles"));
+
+        CheckoutRequestDto request = new CheckoutRequestDto(
+                idEvento,
+                List.of(new EntradaItem(idEntrada1, 2), new EntradaItem(idEntrada2, 1)),
+                List.of(new HabitacionItem(idHabitacion, LocalDate.of(2026, 11, 5), LocalDate.of(2026, 11, 8))),
+                List.of(),
+                pago);
+
+        StockInsuficienteException ex = assertThrows(StockInsuficienteException.class,
+                () -> checkoutFacade.checkout(idCliente, request));
+
+        assertEquals("Sin habitaciones disponibles", ex.getMessage());
+
+        ArgumentCaptor<String> keyCaptor1 = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> keyCaptor2 = ArgumentCaptor.forClass(String.class);
+        verify(ticketingMicroserviceClient).liberar(eq(idEntrada1), eq(2), keyCaptor1.capture());
+        verify(ticketingMicroserviceClient).liberar(eq(idEntrada2), eq(1), keyCaptor2.capture());
+        assertTrue(keyCaptor1.getValue().matches("comp-GP-[A-Z2-9]{8}-" + idEntrada1));
+        assertTrue(keyCaptor2.getValue().matches("comp-GP-[A-Z2-9]{8}-" + idEntrada2));
+        verify(reservaRepository, never()).save(any());
+    }
+
+    @Test
+    void checkout_CompensacionSoapFalla_NoOcultaExcepcionOriginal() {
+        stubClienteYEvento();
+        when(paymentService.cobrar(cliente, pago)).thenReturn(metodoPago);
+
+        UUID idEntrada = UUID.randomUUID();
+        when(ticketService.reservar(idEvento, idEntrada, 3))
+                .thenThrow(new StockInsuficienteException("Stock insuficiente en Supabase"));
+        doThrow(new ServicioExternoException("SOAP caído durante compensación"))
+                .when(ticketingMicroserviceClient).liberar(eq(idEntrada), eq(3), anyString());
+
+        CheckoutRequestDto request = new CheckoutRequestDto(
+                idEvento, List.of(new EntradaItem(idEntrada, 3)), null, null, pago);
+
+        StockInsuficienteException ex = assertThrows(StockInsuficienteException.class,
+                () -> checkoutFacade.checkout(idCliente, request));
+
+        assertEquals("Stock insuficiente en Supabase", ex.getMessage());
+        verify(ticketingMicroserviceClient).liberar(eq(idEntrada), eq(3), anyString());
     }
 }

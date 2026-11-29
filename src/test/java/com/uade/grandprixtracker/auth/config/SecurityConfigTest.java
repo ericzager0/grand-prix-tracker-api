@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.uade.grandprixtracker.auth.controller.AdminController;
 import com.uade.grandprixtracker.booking.controller.BookingController;
 import com.uade.grandprixtracker.booking.service.CheckoutFacade;
 import com.uade.grandprixtracker.booking.service.ReservaService;
@@ -16,6 +17,7 @@ import com.uade.grandprixtracker.event.service.EventService;
 import com.uade.grandprixtracker.payment.controller.PaymentController;
 import com.uade.grandprixtracker.payment.service.PaymentService;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,7 +32,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 // Pasa por la cadena de filtros real de SecurityConfig. El JwtDecoder es un mock: no se consulta el JWKS de Supabase.
-@WebMvcTest(controllers = {BookingController.class, PaymentController.class, EventController.class})
+@WebMvcTest(controllers = {BookingController.class, PaymentController.class, EventController.class, AdminController.class})
 @Import(SecurityConfig.class)
 class SecurityConfigTest {
 
@@ -60,10 +62,12 @@ class SecurityConfigTest {
         mockMvc.perform(get("/bookings"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, containsString("Bearer")))
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(401))
+                .andExpect(jsonPath("$.title").value("No autenticado"))
+                .andExpect(jsonPath("$.detail").value(SIN_TOKEN))
                 .andExpect(jsonPath("$.success").value(false))
-                .andExpect(jsonPath("$.message").value(SIN_TOKEN))
-                .andExpect(jsonPath("$.data").value(nullValue()));
+                .andExpect(jsonPath("$.message").value(SIN_TOKEN));
 
         verifyNoInteractions(reservaService);
     }
@@ -215,5 +219,48 @@ class SecurityConfigTest {
                         .header(HttpHeaders.ORIGIN, "http://localhost:3000")
                         .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "DELETE"))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void adminStatus_SinToken_Devuelve401() throws Exception {
+        mockMvc.perform(get("/admin/status"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(401))
+                .andExpect(jsonPath("$.success").value(false));
+    }
+
+    @Test
+    void adminStatus_UsuarioComunSinRolAdmin_Devuelve403() throws Exception {
+        Jwt userToken = Jwt.withTokenValue("token-user")
+                .header("alg", "ES256")
+                .subject(UUID.randomUUID().toString())
+                .claim("role", "authenticated")
+                .claim("user_metadata", Map.of("role", "ADMIN"))
+                .build();
+        when(jwtDecoder.decode("token-user")).thenReturn(userToken);
+
+        mockMvc.perform(get("/admin/status").header(HttpHeaders.AUTHORIZATION, "Bearer token-user"))
+                .andExpect(status().isForbidden())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(403))
+                .andExpect(jsonPath("$.title").value("Acceso denegado"))
+                .andExpect(jsonPath("$.success").value(false));
+    }
+
+    @Test
+    void adminStatus_ConRolAdminEnAppMetadata_Devuelve200() throws Exception {
+        Jwt adminToken = Jwt.withTokenValue("token-admin")
+                .header("alg", "ES256")
+                .subject(UUID.randomUUID().toString())
+                .claim("app_metadata", Map.of("role", "ADMIN"))
+                .build();
+        when(jwtDecoder.decode("token-admin")).thenReturn(adminToken);
+
+        mockMvc.perform(get("/admin/status").header(HttpHeaders.AUTHORIZATION, "Bearer token-admin"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.status").value("UP"))
+                .andExpect(jsonPath("$.data.role").value("ADMIN"));
     }
 }

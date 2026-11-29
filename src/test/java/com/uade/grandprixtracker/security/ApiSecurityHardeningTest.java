@@ -110,9 +110,9 @@ class ApiSecurityHardeningTest {
         mockMvc.perform(get("/bookings/{idReserva}", idReservaDeA)
                         .header(HttpHeaders.AUTHORIZATION, authB))
                 .andExpect(status().isNotFound())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(404))
                 .andExpect(jsonPath("$.success").value(false))
-                .andExpect(jsonPath("$.data").value(nullValue()))
                 .andExpect(content().string(not(containsString(USER_A.toString()))));
 
         verify(reservaService).obtener(USER_B, idReservaDeA);
@@ -139,9 +139,9 @@ class ApiSecurityHardeningTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isNotFound())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.success").value(false))
-                .andExpect(jsonPath("$.data").value(nullValue()));
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.success").value(false));
 
         verify(paymentService).actualizar(eq(USER_B), eq(idMetodoDeA), any(MetodoPagoRequestDto.class));
     }
@@ -156,9 +156,9 @@ class ApiSecurityHardeningTest {
         mockMvc.perform(patch("/notifications/{id}/read", idNotifDeA)
                         .header(HttpHeaders.AUTHORIZATION, authB))
                 .andExpect(status().isNotFound())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.success").value(false))
-                .andExpect(jsonPath("$.data").value(nullValue()));
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.success").value(false));
 
         verify(notificationService).markAsRead(USER_B, idNotifDeA);
     }
@@ -325,9 +325,10 @@ class ApiSecurityHardeningTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(bodyInvalido))
                 .andExpect(status().isBadRequest())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(header().string("Content-Security-Policy", containsString("default-src 'none'")))
                 .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                .andExpect(jsonPath("$.status").value(400))
                 .andExpect(jsonPath("$.success").value(false));
 
         verifyNoInteractions(notificationService);

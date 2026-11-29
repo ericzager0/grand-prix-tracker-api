@@ -1,12 +1,15 @@
 package com.uade.grandprixtracker.ticket.client;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.client.ExpectedCount.times;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
 
 import com.uade.grandprixtracker.shared.exception.ResourceNotFoundException;
 import com.uade.grandprixtracker.shared.exception.ServicioExternoException;
 import com.uade.grandprixtracker.shared.exception.StockInsuficienteException;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.retry.Retry;
 import java.math.BigDecimal;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -183,7 +186,7 @@ class TicketingMicroserviceClientTest {
                 }
                 """;
 
-        mockServer.expect(requestTo(URL))
+        mockServer.expect(times(2), requestTo(URL))
                 .andExpect(method(HttpMethod.POST))
                 .andRespond(withStatus(HttpStatus.BAD_GATEWAY)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -199,12 +202,107 @@ class TicketingMicroserviceClientTest {
     @Test
     void reservar_SinConexion_LanzaServicioExternoException() {
         UUID idEntrada = UUID.randomUUID();
-        mockServer.expect(requestTo(URL))
+        mockServer.expect(times(2), requestTo(URL))
                 .andRespond(request -> {
                     throw new java.net.SocketTimeoutException("Read timed out");
                 });
 
         assertThrows(ServicioExternoException.class, () -> client.reservar(idEntrada, 1));
+        mockServer.verify();
+    }
+
+    @Test
+    void reservar_ErrorTransitorioRecuperadoEnSegundoIntento_RetornaExito() {
+        UUID idEntrada = UUID.randomUUID();
+        String jsonResponse = """
+                {
+                  "success": true,
+                  "message": "Reserva confirmada",
+                  "data": {
+                    "codigoConfirmacion": "TKT-RETRY-1",
+                    "idEntrada": "%s",
+                    "idEvento": "992ae124-3d59-4adb-9fd2-f0e825c605e8",
+                    "codigoEvento": "F1-2026-MAD",
+                    "carrera": "Madrid",
+                    "nombreTribuna": "Tribuna Norte",
+                    "tipo": "General",
+                    "cantidad": 1,
+                    "precioUnitarioUsd": 300.00,
+                    "precioTotalUsd": 300.00,
+                    "estado": "SUCCESS",
+                    "mensaje": "OK",
+                    "fechaReserva": "2026-10-04T12:00:00Z"
+                  }
+                }
+                """.formatted(idEntrada);
+
+        mockServer.expect(requestTo(URL))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE)
+                        .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                        .body("{\"detail\":\"Temporalmente fuera de servicio\"}"));
+        mockServer.expect(requestTo(URL))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess(jsonResponse, MediaType.APPLICATION_JSON));
+
+        TicketingMicroserviceResponse response = client.reservar(idEntrada, 1);
+
+        assertEquals("TKT-RETRY-1", response.codigoConfirmacion());
+        mockServer.verify();
+    }
+
+    @Test
+    void reservar_CircuitoAbierto_LanzaServicioExternoSinLlamarRed() {
+        UUID idEntrada = UUID.randomUUID();
+        CircuitBreaker cb = TicketingMicroserviceClient.defaultCircuitBreaker();
+        cb.transitionToOpenState();
+        Retry retry = TicketingMicroserviceClient.defaultRetry();
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer serverSinLlamadas = MockRestServiceServer.bindTo(builder).build();
+        TicketingMicroserviceClient clienteConCbAbierto = new TicketingMicroserviceClient(
+                builder.build(), URL, "", "", jsonMapper, cb, retry);
+
+        ServicioExternoException ex = assertThrows(ServicioExternoException.class,
+                () -> clienteConCbAbierto.reservar(idEntrada, 1));
+
+        assertTrue(ex.getMessage().contains("Circuito abierto"));
+        serverSinLlamadas.verify();
+    }
+
+    @Test
+    void liberar_Exitoso_EnviaIdempotencyKeyYApiKey() {
+        UUID idEntrada = UUID.randomUUID();
+        String liberarUrl = "https://microservice-ticketing-gp.onrender.com/api/microservicios/tickets/liberar";
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        TicketingMicroserviceClient clienteConKey = new TicketingMicroserviceClient(
+                builder.build(), URL, liberarUrl, "secret-api-key", jsonMapper,
+                TicketingMicroserviceClient.defaultCircuitBreaker(),
+                TicketingMicroserviceClient.defaultRetry());
+
+        server.expect(requestTo(liberarUrl))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("X-API-Key", "secret-api-key"))
+                .andExpect(header("Idempotency-Key", "comp-GP-12345678-" + idEntrada))
+                .andExpect(jsonPath("$.idEntrada").value(idEntrada.toString()))
+                .andExpect(jsonPath("$.cantidad").value(3))
+                .andRespond(withSuccess("{\"success\":true}", MediaType.APPLICATION_JSON));
+
+        assertDoesNotThrow(() -> clienteConKey.liberar(idEntrada, 3, "comp-GP-12345678-" + idEntrada));
+        server.verify();
+    }
+
+    @Test
+    void liberar_UrlDerivadaAutomaticamenteDeReservar() {
+        UUID idEntrada = UUID.randomUUID();
+        String expectedLiberarUrl = "https://microservice-ticketing-gp.onrender.com/api/microservicios/tickets/liberar";
+
+        mockServer.expect(requestTo(expectedLiberarUrl))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("Idempotency-Key", "comp-GP-ABCD1234-" + idEntrada))
+                .andRespond(withSuccess("{\"success\":true}", MediaType.APPLICATION_JSON));
+
+        assertDoesNotThrow(() -> client.liberar(idEntrada, 2, "comp-GP-ABCD1234-" + idEntrada));
         mockServer.verify();
     }
 }

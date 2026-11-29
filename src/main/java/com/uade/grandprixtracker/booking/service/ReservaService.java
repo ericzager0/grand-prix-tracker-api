@@ -46,6 +46,30 @@ public class ReservaService {
         return ReservaMapper.toDto(reserva);
     }
 
+    @Transactional
+    public ReservaResponseDto cancelar(UUID idCliente, UUID idReserva) {
+        validarCliente(idCliente);
+
+        Reserva reserva = reservaRepository.findByIdAndClienteConEvento(idReserva, idCliente)
+                .orElseThrow(() -> new ResourceNotFoundException("Reserva no encontrada"));
+        reserva.cancelar();
+        Reserva guardada = reservaRepository.save(reserva);
+        cargarDetalles(List.of(guardada));
+        return ReservaMapper.toDto(guardada);
+    }
+
+    @Transactional
+    public ReservaResponseDto pagar(UUID idCliente, UUID idReserva) {
+        validarCliente(idCliente);
+
+        Reserva reserva = reservaRepository.findByIdAndClienteConEvento(idReserva, idCliente)
+                .orElseThrow(() -> new ResourceNotFoundException("Reserva no encontrada"));
+        reserva.pagar();
+        Reserva guardada = reservaRepository.save(reserva);
+        cargarDetalles(List.of(guardada));
+        return ReservaMapper.toDto(guardada);
+    }
+
     private void validarCliente(UUID idCliente) {
         if (!clienteRepository.existsById(idCliente)) {
             throw new ResourceNotFoundException("Cliente no encontrado");

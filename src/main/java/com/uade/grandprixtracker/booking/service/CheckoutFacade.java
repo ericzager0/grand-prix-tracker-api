@@ -31,17 +31,24 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.List;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Punto único de entrada del checkout: coordina entradas, hotel, vuelos y pago en una sola transacción.
+ * Si un paso posterior falla tras descontar entradas en el sistema SOAP, ejecuta compensación determinística.
  */
 @Service
 public class CheckoutFacade {
+
+    private static final Logger log = LoggerFactory.getLogger(CheckoutFacade.class);
 
     private static final String ESTADO_EVENTO_FINALIZADO = "Finalizado";
     private static final String ALFABETO_CODIGO = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -116,47 +123,74 @@ public class CheckoutFacade {
         }
 
         MetodoPago metodoPago = paymentService.cobrar(cliente, request.pago());
-        Reserva reserva = new Reserva(cliente, evento, metodoPago, generarCodigoConfirmacion(), Reserva.ESTADO_PAGADA, OffsetDateTime.now(clock));
+        String codigoConfirmacion = generarCodigoConfirmacion();
+        Reserva reserva = new Reserva(cliente, evento, metodoPago, codigoConfirmacion, Reserva.ESTADO_PAGADA, OffsetDateTime.now(clock));
 
-        // Se descuenta stock en orden de id para que dos checkouts concurrentes no se bloqueen mutuamente.
-        request.entradas().stream()
-                .sorted(Comparator.comparing(EntradaItem::idEntrada))
-                .forEach(item -> {
-                    // 1. Chequea disponibilidad y descuenta stock en el sistema SOAP mediante el microservicio
-                    ticketingMicroserviceClient.reservar(item.idEntrada(), item.cantidad());
-                    // 2. Descuenta stock propio en Supabase
-                    EntradaGrada entrada = ticketService.reservar(evento.getIdEvento(), item.idEntrada(), item.cantidad());
-                    BigDecimal subtotal = entrada.getPrecioUsd().multiply(BigDecimal.valueOf(item.cantidad()));
-                    reserva.agregarEntrada(new ReservaDetalleEntrada(entrada, item.cantidad(), subtotal));
-                });
+        List<EntradaItem> entradasReservadasSoap = new ArrayList<>();
+        ReservaResponseDto reservaDto;
 
-        request.habitaciones().stream()
-                .sorted(Comparator.comparing(HabitacionItem::idHabitacion))
-                .forEach(item -> {
-                    HabitacionHotel habitacion = hotelService.reservar(idCiudadEvento, item.idHabitacion());
-                    int noches = (int) ChronoUnit.DAYS.between(item.fechaCheckIn(), item.fechaCheckOut());
-                    BigDecimal subtotal = habitacion.getPrecioPorNocheUsd().multiply(BigDecimal.valueOf(noches));
-                    reserva.agregarHabitacion(new ReservaDetalleHotel(habitacion, item.fechaCheckIn(), item.fechaCheckOut(), noches, subtotal));
-                });
+        try {
+            // Se descuenta stock en orden de id para que dos checkouts concurrentes no se bloqueen mutuamente.
+            List<EntradaItem> entradasOrdenadas = request.entradas().stream()
+                    .sorted(Comparator.comparing(EntradaItem::idEntrada))
+                    .toList();
+            for (EntradaItem item : entradasOrdenadas) {
+                // 1. Chequea disponibilidad y descuenta stock en el sistema SOAP mediante el microservicio
+                ticketingMicroserviceClient.reservar(item.idEntrada(), item.cantidad());
+                entradasReservadasSoap.add(item);
+                // 2. Descuenta stock propio en Supabase
+                EntradaGrada entrada = ticketService.reservar(evento.getIdEvento(), item.idEntrada(), item.cantidad());
+                BigDecimal subtotal = entrada.getPrecioUsd().multiply(BigDecimal.valueOf(item.cantidad()));
+                reserva.agregarEntrada(new ReservaDetalleEntrada(entrada, item.cantidad(), subtotal));
+            }
 
-        request.vuelos().stream()
-                .sorted(Comparator.comparing(VueloItem::idVuelo))
-                .forEach(item -> {
-                    Vuelo vuelo = flightService.reservar(idCiudadEvento, item.idVuelo(), item.cantidadPasajeros());
-                    BigDecimal subtotal = vuelo.getPrecioUsd().multiply(BigDecimal.valueOf(item.cantidadPasajeros()));
-                    reserva.agregarVuelo(new ReservaDetalleVuelo(vuelo, item.cantidadPasajeros(), subtotal));
-                });
+            request.habitaciones().stream()
+                    .sorted(Comparator.comparing(HabitacionItem::idHabitacion))
+                    .forEach(item -> {
+                        HabitacionHotel habitacion = hotelService.reservar(idCiudadEvento, item.idHabitacion());
+                        int noches = (int) ChronoUnit.DAYS.between(item.fechaCheckIn(), item.fechaCheckOut());
+                        BigDecimal subtotal = habitacion.getPrecioPorNocheUsd().multiply(BigDecimal.valueOf(noches));
+                        reserva.agregarHabitacion(new ReservaDetalleHotel(habitacion, item.fechaCheckIn(), item.fechaCheckOut(), noches, subtotal));
+                    });
 
-        if (Boolean.TRUE.equals(request.incluyeTransporte())) {
-            reserva.agregarTransporte(PRECIO_TRANSPORTE);
+            request.vuelos().stream()
+                    .sorted(Comparator.comparing(VueloItem::idVuelo))
+                    .forEach(item -> {
+                        Vuelo vuelo = flightService.reservar(idCiudadEvento, item.idVuelo(), item.cantidadPasajeros());
+                        BigDecimal subtotal = vuelo.getPrecioUsd().multiply(BigDecimal.valueOf(item.cantidadPasajeros()));
+                        reserva.agregarVuelo(new ReservaDetalleVuelo(vuelo, item.cantidadPasajeros(), subtotal));
+                    });
+
+            if (Boolean.TRUE.equals(request.incluyeTransporte())) {
+                reserva.agregarTransporte(PRECIO_TRANSPORTE);
+            }
+
+            reservaDto = ReservaMapper.toDto(reservaRepository.save(reserva));
+        } catch (RuntimeException ex) {
+            compensarEntradasSoap(entradasReservadasSoap, codigoConfirmacion);
+            throw ex;
         }
-
-        ReservaResponseDto reservaDto = ReservaMapper.toDto(reservaRepository.save(reserva));
 
         // El email se envía recién después del commit y en otro hilo (ver CompraConfirmadaEmailListener).
         eventPublisher.publishEvent(new CompraConfirmadaEvent(cliente.getEmail(), cliente.getNombre(), reservaDto));
 
         return reservaDto;
+    }
+
+    private void compensarEntradasSoap(List<EntradaItem> entradasReservadas, String codigoConfirmacion) {
+        if (entradasReservadas.isEmpty()) {
+            return;
+        }
+        for (int i = entradasReservadas.size() - 1; i >= 0; i--) {
+            EntradaItem item = entradasReservadas.get(i);
+            String idempotencyKey = "comp-" + codigoConfirmacion + "-" + item.idEntrada();
+            try {
+                ticketingMicroserviceClient.liberar(item.idEntrada(), item.cantidad(), idempotencyKey);
+            } catch (Exception compEx) {
+                log.error("Fallo al compensar entrada {} (cantidad={}, idempotencyKey={}) en SOAP: {}",
+                        item.idEntrada(), item.cantidad(), idempotencyKey, compEx.getMessage(), compEx);
+            }
+        }
     }
 
     private String generarCodigoConfirmacion() {

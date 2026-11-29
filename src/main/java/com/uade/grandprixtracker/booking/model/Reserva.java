@@ -1,5 +1,7 @@
 package com.uade.grandprixtracker.booking.model;
 
+import com.uade.grandprixtracker.booking.model.state.EstadoReserva;
+import com.uade.grandprixtracker.booking.model.state.EstadoReservaFactory;
 import com.uade.grandprixtracker.event.model.EventoF1;
 import com.uade.grandprixtracker.payment.model.MetodoPago;
 import com.uade.grandprixtracker.user.model.Cliente;
@@ -24,7 +26,9 @@ import java.util.UUID;
 @Table(name = "reservas")
 public class Reserva {
 
+    public static final String ESTADO_PENDIENTE = "Pendiente";
     public static final String ESTADO_PAGADA = "Pagada";
+    public static final String ESTADO_CANCELADA = "Cancelada";
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
@@ -140,6 +144,26 @@ public class Reserva {
 
     public String getEstado() {
         return estado;
+    }
+
+    public EstadoReserva getEstadoActual() {
+        return EstadoReservaFactory.desde(this.estado);
+    }
+
+    public void pagar() {
+        this.estado = getEstadoActual().pagar(this).nombre();
+    }
+
+    public void cancelar() {
+        this.estado = getEstadoActual().cancelar(this).nombre();
+    }
+
+    public void marcarPendiente() {
+        this.estado = getEstadoActual().marcarPendiente(this).nombre();
+    }
+
+    public void transicionarA(String estadoDestino) {
+        this.estado = getEstadoActual().transicionarA(this, estadoDestino).nombre();
     }
 
     public OffsetDateTime getFechaCompra() {

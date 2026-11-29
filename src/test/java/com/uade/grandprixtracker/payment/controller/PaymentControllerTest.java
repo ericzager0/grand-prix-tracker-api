@@ -12,12 +12,14 @@ import com.uade.grandprixtracker.payment.dto.MetodoPagoRequestDto;
 import com.uade.grandprixtracker.payment.dto.MetodoPagoResponseDto;
 import com.uade.grandprixtracker.payment.service.PaymentService;
 import com.uade.grandprixtracker.shared.exception.ResourceNotFoundException;
+import com.uade.grandprixtracker.shared.http.ETagUtil;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -202,5 +204,47 @@ class PaymentControllerTest {
                 .andExpect(jsonPath("$.success").value(false));
 
         verifyNoInteractions(paymentService);
+    }
+
+    @Test
+    void getAndPutPaymentMethods_ValidaETagYIfMatch412() throws Exception {
+        UUID idCliente = UUID.randomUUID();
+        UUID idMetodo = UUID.randomUUID();
+        MetodoPagoResponseDto metodo = new MetodoPagoResponseDto(
+                idMetodo, "Credito", "4242", "12/28", false, "Juan Perez");
+        when(paymentService.listarPorCliente(idCliente)).thenReturn(List.of(metodo));
+        when(paymentService.actualizar(eq(idCliente), eq(idMetodo), any(MetodoPagoRequestDto.class))).thenReturn(metodo);
+
+        String collectionEtag = ETagUtil.forPaymentMethods(List.of(metodo));
+
+        mockMvc.perform(get("/payment-methods").with(jwt().jwt(j -> j.subject(idCliente.toString()))))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ETAG, collectionEtag));
+
+        String body = """
+                {
+                  "tipo": "Credito",
+                  "ultimos4Digitos": "4242",
+                  "fechaExpiracion": "12/28",
+                  "nombre_titular": "Juan Perez"
+                }
+                """;
+
+        mockMvc.perform(put("/payment-methods/{id}", idMetodo)
+                        .with(jwt().jwt(j -> j.subject(idCliente.toString())))
+                        .header(HttpHeaders.IF_MATCH, "\"0000000000000000\"")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isPreconditionFailed())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(412));
+
+        mockMvc.perform(put("/payment-methods/{id}", idMetodo)
+                        .with(jwt().jwt(j -> j.subject(idCliente.toString())))
+                        .header(HttpHeaders.IF_MATCH, collectionEtag)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ETAG, ETagUtil.forPaymentMethod(metodo)));
     }
 }

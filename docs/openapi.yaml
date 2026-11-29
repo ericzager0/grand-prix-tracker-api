@@ -112,6 +112,14 @@ paths:
       summary: Confirmar checkout de paquete (entradas, hotel, vuelo, transporte)
       security:
         - bearerAuth: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Clave idempotente opcional (1..128 caracteres [A-Za-z0-9._:-])
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9._:-]{1,128}$'
       requestBody:
         required: true
         content:
@@ -121,6 +129,11 @@ paths:
       responses:
         '201':
           description: Reserva confirmada
+          headers:
+            ETag:
+              description: Entity-Tag fuerte de la reserva creada
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -135,6 +148,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
   /bookings/{idReserva}:
     get:
       tags: [Bookings]
@@ -151,6 +166,11 @@ paths:
       responses:
         '200':
           description: Reserva obtenida correctamente
+          headers:
+            ETag:
+              description: Entity-Tag fuerte del estado actual de la reserva
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -161,6 +181,95 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+  /bookings/{idReserva}/cancel:
+    patch:
+      tags: [Bookings]
+      summary: Cancelar una reserva del cliente autenticado (Patrón State)
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: idReserva
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '200':
+          description: Reserva cancelada correctamente
+          headers:
+            ETag:
+              description: Nuevo Entity-Tag de la reserva cancelada
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+  /bookings/{idReserva}/pay:
+    patch:
+      tags: [Bookings]
+      summary: Marcar como pagada una reserva pendiente del cliente autenticado (Patrón State)
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: idReserva
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '200':
+          description: Reserva pagada correctamente
+          headers:
+            ETag:
+              description: Nuevo Entity-Tag de la reserva pagada
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+  /admin/status:
+    get:
+      tags: [Admin]
+      summary: Estado administrativo del backend (requiere rol ADMIN)
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Estado administrativo obtenido correctamente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /payment-methods:
     get:
       tags: [Payments]
@@ -170,6 +279,11 @@ paths:
       responses:
         '200':
           description: Métodos de pago obtenidos correctamente
+          headers:
+            ETag:
+              description: Entity-Tag fuerte de la colección de métodos de pago
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -192,6 +306,11 @@ paths:
       responses:
         '201':
           description: Método de pago agregado correctamente
+          headers:
+            ETag:
+              description: Entity-Tag fuerte del método de pago creado
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -210,6 +329,7 @@ paths:
         - bearerAuth: []
       parameters:
         - $ref: '#/components/parameters/UuidId'
+        - $ref: '#/components/parameters/IfMatch'
       requestBody:
         required: true
         content:
@@ -219,6 +339,11 @@ paths:
       responses:
         '200':
           description: Método de pago actualizado correctamente
+          headers:
+            ETag:
+              description: Nuevo Entity-Tag del método de pago actualizado
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -231,6 +356,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
   /notifications:
     get:
       tags: [Notifications]
@@ -457,6 +584,11 @@ paths:
       responses:
         '200':
           description: Perfil obtenido correctamente
+          headers:
+            ETag:
+              description: Entity-Tag fuerte del perfil actual
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -472,6 +604,8 @@ paths:
       summary: Actualizar perfil del cliente autenticado
       security:
         - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
       requestBody:
         required: true
         content:
@@ -481,6 +615,11 @@ paths:
       responses:
         '200':
           description: Perfil actualizado correctamente
+          headers:
+            ETag:
+              description: Nuevo Entity-Tag del perfil actualizado
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -493,6 +632,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
 components:
   securitySchemes:
     bearerAuth:
@@ -508,37 +649,61 @@ components:
       schema:
         type: string
         format: uuid
+    IfMatch:
+      name: If-Match
+      in: header
+      required: false
+      description: Entity-Tag fuerte para control de concurrencia optimista (RFC 9110)
+      schema:
+        type: string
   responses:
     BadRequest:
       description: Datos inválidos o formato incorrecto (400)
       content:
-        application/json:
+        application/problem+json:
           schema:
-            $ref: '#/components/schemas/ApiResponse'
+            $ref: '#/components/schemas/ProblemDetail'
     Unauthorized:
       description: Token ausente, inválido o expirado (401)
       content:
-        application/json:
+        application/problem+json:
           schema:
-            $ref: '#/components/schemas/ApiResponse'
+            $ref: '#/components/schemas/ProblemDetail'
     Forbidden:
       description: Acceso denegado (403)
       content:
-        application/json:
+        application/problem+json:
           schema:
-            $ref: '#/components/schemas/ApiResponse'
+            $ref: '#/components/schemas/ProblemDetail'
     NotFound:
       description: Recurso no encontrado (404)
       content:
-        application/json:
+        application/problem+json:
           schema:
-            $ref: '#/components/schemas/ApiResponse'
+            $ref: '#/components/schemas/ProblemDetail'
     Conflict:
-      description: Conflicto de stock o estado (409)
+      description: Conflicto de stock, estado o idempotencia (409)
       content:
-        application/json:
+        application/problem+json:
           schema:
-            $ref: '#/components/schemas/ApiResponse'
+            $ref: '#/components/schemas/ProblemDetail'
+    PreconditionFailed:
+      description: Precondición fallida por ETag/If-Match desactualizado (412)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+    TooManyRequests:
+      description: Límite de solicitudes excedido (429)
+      headers:
+        Retry-After:
+          description: Segundos sugeridos antes de reintentar
+          schema:
+            type: integer
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
   schemas:
     ApiResponse:
       type: object
@@ -550,6 +715,27 @@ components:
           type: string
         data:
           nullable: true
+    ProblemDetail:
+      type: object
+      description: Respuesta de error RFC 9457 (application/problem+json) con extensiones retrocompatibles
+      required: [type, title, status, detail, success, message]
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        success:
+          type: boolean
+          enum: [false]
+        message:
+          type: string
     CheckoutRequest:
       type: object
       required: [idEvento, pago]

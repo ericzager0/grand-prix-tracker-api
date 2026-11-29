@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.uade.grandprixtracker.event.service.EventService;
 import java.net.URI;
@@ -14,6 +15,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -102,5 +104,40 @@ class SoapXxeTest {
         assertNotEquals(200, response.statusCode());
         assertFalse(response.body().contains("lollollol"), response.body());
         verify(eventService, never()).getEventById(any());
+    }
+
+    @Test
+    void payloadFueraDeEsquemaXsd_RechazadoConSoapFaultClient() throws Exception {
+        String xmlInvalido = """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:ev="%s">
+                  <soapenv:Body>
+                    <ev:getEventsByTemporadaRequest>
+                      <ev:temporada>NO-ES-UN-ENTERO</ev:temporada>
+                    </ev:getEventsByTemporadaRequest>
+                  </soapenv:Body>
+                </soapenv:Envelope>
+                """.formatted(NS);
+
+        HttpResponse<String> response = enviar(xmlInvalido);
+
+        assertNotEquals(200, response.statusCode());
+        assertTrue(response.body().contains("Fault"), response.body());
+        assertTrue(response.body().contains("Client"), response.body());
+        verify(eventService, never()).getEventsByTemporada(any());
+    }
+
+    @Test
+    void errorInternoEnServicio_DevuelveSoapFaultServerGenericoSinFiltrarDetalle() throws Exception {
+        UUID id = UUID.randomUUID();
+        when(eventService.getEventById(id))
+                .thenThrow(new RuntimeException("SQL ERROR jdbc:postgresql://secreto-interno:5432/prod"));
+
+        HttpResponse<String> response = enviar(envelope("", id.toString()));
+
+        assertNotEquals(200, response.statusCode());
+        assertTrue(response.body().contains("Error interno procesando la solicitud SOAP"), response.body());
+        assertFalse(response.body().contains("jdbc:postgresql"), response.body());
+        assertFalse(response.body().contains("secreto-interno"), response.body());
     }
 }

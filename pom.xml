@@ -107,6 +107,18 @@
 			<groupId>wsdl4j</groupId>
 			<artifactId>wsdl4j</artifactId>
 		</dependency>
+
+		<dependency>
+			<groupId>io.github.resilience4j</groupId>
+			<artifactId>resilience4j-circuitbreaker</artifactId>
+			<version>2.3.0</version>
+		</dependency>
+
+		<dependency>
+			<groupId>io.github.resilience4j</groupId>
+			<artifactId>resilience4j-retry</artifactId>
+			<version>2.3.0</version>
+		</dependency>
 	</dependencies>
 
 	<build>
@@ -223,6 +235,7 @@
 						<param>com.uade.grandprixtracker.ticket.service.*</param>
 						<param>com.uade.grandprixtracker.user.service.*</param>
 						<param>com.uade.grandprixtracker.*.model.*</param>
+						<param>com.uade.grandprixtracker.booking.model.state.*</param>
 						<param>com.uade.grandprixtracker.notification.strategy.*</param>
 						<param>com.uade.grandprixtracker.ticket.client.*</param>
 					</targetClasses>

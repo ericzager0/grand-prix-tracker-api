@@ -3,10 +3,13 @@ package com.uade.grandprixtracker.payment.controller;
 import com.uade.grandprixtracker.payment.dto.MetodoPagoRequestDto;
 import com.uade.grandprixtracker.payment.dto.MetodoPagoResponseDto;
 import com.uade.grandprixtracker.payment.service.PaymentService;
+import com.uade.grandprixtracker.shared.exception.PreconditionFailedException;
+import com.uade.grandprixtracker.shared.http.ETagUtil;
 import com.uade.grandprixtracker.shared.response.ApiResponse;
 import jakarta.validation.Valid;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -16,6 +19,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -34,7 +38,9 @@ public class PaymentController {
     public ResponseEntity<ApiResponse<List<MetodoPagoResponseDto>>> getPaymentMethods(
             @AuthenticationPrincipal Jwt jwt) {
         List<MetodoPagoResponseDto> metodos = paymentService.listarPorCliente(idCliente(jwt));
-        return ResponseEntity.ok(ApiResponse.success("Métodos de pago obtenidos correctamente", metodos));
+        return ResponseEntity.ok()
+                .eTag(ETagUtil.forPaymentMethods(metodos))
+                .body(ApiResponse.success("Métodos de pago obtenidos correctamente", metodos));
     }
 
     @PostMapping
@@ -43,6 +49,7 @@ public class PaymentController {
             @Valid @RequestBody MetodoPagoRequestDto request) {
         MetodoPagoResponseDto metodo = paymentService.agregar(idCliente(jwt), request);
         return ResponseEntity.status(HttpStatus.CREATED)
+                .eTag(ETagUtil.forPaymentMethod(metodo))
                 .body(ApiResponse.success("Método de pago agregado correctamente", metodo));
     }
 
@@ -50,9 +57,26 @@ public class PaymentController {
     public ResponseEntity<ApiResponse<MetodoPagoResponseDto>> updatePaymentMethod(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable UUID id,
+            @RequestHeader(value = HttpHeaders.IF_MATCH, required = false) String ifMatch,
             @Valid @RequestBody MetodoPagoRequestDto request) {
-        MetodoPagoResponseDto metodo = paymentService.actualizar(idCliente(jwt), id, request);
-        return ResponseEntity.ok(ApiResponse.success("Método de pago actualizado correctamente", metodo));
+        UUID idCliente = idCliente(jwt);
+        if (ifMatch != null && !ifMatch.isBlank()) {
+            List<MetodoPagoResponseDto> metodos = paymentService.listarPorCliente(idCliente);
+            boolean matchesCollection = ETagUtil.matches(ifMatch, ETagUtil.forPaymentMethods(metodos));
+            boolean matchesItem = metodos.stream()
+                    .filter(m -> id.equals(m.idMetodoPago()))
+                    .findFirst()
+                    .map(ETagUtil::forPaymentMethod)
+                    .map(etag -> ETagUtil.matches(ifMatch, etag))
+                    .orElse(false);
+            if (!matchesCollection && !matchesItem) {
+                throw new PreconditionFailedException("El método de pago fue modificado por otra operación (ETag no coincide)");
+            }
+        }
+        MetodoPagoResponseDto metodo = paymentService.actualizar(idCliente, id, request);
+        return ResponseEntity.ok()
+                .eTag(ETagUtil.forPaymentMethod(metodo))
+                .body(ApiResponse.success("Método de pago actualizado correctamente", metodo));
     }
 
     private static UUID idCliente(Jwt jwt) {

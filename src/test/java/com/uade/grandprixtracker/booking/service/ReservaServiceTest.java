@@ -18,6 +18,7 @@ import com.uade.grandprixtracker.flight.model.Vuelo;
 import com.uade.grandprixtracker.hotel.model.HabitacionHotel;
 import com.uade.grandprixtracker.hotel.model.Hotel;
 import com.uade.grandprixtracker.payment.model.MetodoPago;
+import com.uade.grandprixtracker.shared.exception.InvalidStateTransitionException;
 import com.uade.grandprixtracker.shared.exception.ResourceNotFoundException;
 import com.uade.grandprixtracker.ticket.model.EntradaGrada;
 import com.uade.grandprixtracker.user.model.Cliente;
@@ -184,5 +185,46 @@ class ReservaServiceTest {
         assertNull(dto.metodoPago());
         assertNull(dto.idMetodoPago());
         assertEquals("GP-SINEVT23", dto.codigoConfirmacion());
+    }
+
+    @Test
+    void cancelar_ReservaPagadaDelCliente_TransicionaACanceladaYGuarda() {
+        Reserva reserva = reserva(evento, "GP-CANCEL01", "2026-10-01T12:00:00Z");
+        UUID idReserva = UUID.randomUUID();
+        when(clienteRepository.existsById(idCliente)).thenReturn(true);
+        when(reservaRepository.findByIdAndClienteConEvento(idReserva, idCliente)).thenReturn(Optional.of(reserva));
+        when(reservaRepository.save(reserva)).thenReturn(reserva);
+
+        ReservaResponseDto dto = reservaService.cancelar(idCliente, idReserva);
+
+        assertEquals(Reserva.ESTADO_CANCELADA, dto.estado());
+        verify(reservaRepository).save(reserva);
+        verify(reservaRepository).fetchEntradas(List.of(reserva));
+    }
+
+    @Test
+    void cancelar_ReservaYaCancelada_LanzaInvalidStateTransitionYNoGuarda() {
+        Reserva reserva = new Reserva(cliente, evento, metodoPago, "GP-CANCEL02", Reserva.ESTADO_CANCELADA, OffsetDateTime.parse("2026-10-01T12:00:00Z"));
+        UUID idReserva = UUID.randomUUID();
+        when(clienteRepository.existsById(idCliente)).thenReturn(true);
+        when(reservaRepository.findByIdAndClienteConEvento(idReserva, idCliente)).thenReturn(Optional.of(reserva));
+
+        assertThrows(InvalidStateTransitionException.class, () -> reservaService.cancelar(idCliente, idReserva));
+        verify(reservaRepository, never()).save(any());
+    }
+
+    @Test
+    void pagar_ReservaPendienteDelCliente_TransicionaAPagadaYGuarda() {
+        Reserva reserva = new Reserva(cliente, evento, metodoPago, "GP-PAGAR001", Reserva.ESTADO_PENDIENTE, OffsetDateTime.parse("2026-10-01T12:00:00Z"));
+        UUID idReserva = UUID.randomUUID();
+        when(clienteRepository.existsById(idCliente)).thenReturn(true);
+        when(reservaRepository.findByIdAndClienteConEvento(idReserva, idCliente)).thenReturn(Optional.of(reserva));
+        when(reservaRepository.save(reserva)).thenReturn(reserva);
+
+        ReservaResponseDto dto = reservaService.pagar(idCliente, idReserva);
+
+        assertEquals(Reserva.ESTADO_PAGADA, dto.estado());
+        verify(reservaRepository).save(reserva);
+        verify(reservaRepository).fetchEntradas(List.of(reserva));
     }
 }

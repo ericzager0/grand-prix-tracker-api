@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -12,9 +13,11 @@ import com.uade.grandprixtracker.auth.config.SecurityConfig;
 import com.uade.grandprixtracker.booking.dto.CheckoutRequestDto;
 import com.uade.grandprixtracker.booking.dto.ReservaResponseDto;
 import com.uade.grandprixtracker.booking.service.CheckoutFacade;
+import com.uade.grandprixtracker.booking.service.IdempotencyStore;
 import com.uade.grandprixtracker.booking.service.ReservaService;
 import com.uade.grandprixtracker.shared.exception.ResourceNotFoundException;
 import com.uade.grandprixtracker.shared.exception.StockInsuficienteException;
+import com.uade.grandprixtracker.shared.http.ETagUtil;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -25,6 +28,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor;
@@ -33,7 +37,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 // Pasa por la cadena de filtros de SecurityConfig; el JwtDecoder es un mock y el usuario se simula con jwt().
 @WebMvcTest(BookingController.class)
-@Import(SecurityConfig.class)
+@Import({SecurityConfig.class, IdempotencyStore.class})
 class BookingControllerTest {
 
     @Autowired
@@ -276,5 +280,96 @@ class BookingControllerTest {
                 .andExpect(jsonPath("$.message").value("Valor inválido para idReserva"));
 
         verifyNoInteractions(reservaService);
+    }
+
+    @Test
+    void checkout_ConIdempotencyKey_ReenvioMismoPayloadDevuelve201SinDuplicarYDistintoDevuelve409() throws Exception {
+        String key = "idem-" + UUID.randomUUID();
+        ReservaResponseDto respuesta = reserva(UUID.randomUUID(), "GP-IDEM1234", "2026-10-01T12:00:00Z");
+        when(checkoutFacade.checkout(eq(idCliente), any(CheckoutRequestDto.class))).thenReturn(respuesta);
+
+        mockMvc.perform(post("/bookings")
+                        .with(usuario())
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body(2)))
+                .andExpect(status().isCreated())
+                .andExpect(header().string(HttpHeaders.ETAG, ETagUtil.forBooking(respuesta)))
+                .andExpect(jsonPath("$.data.codigoConfirmacion").value("GP-IDEM1234"));
+
+        mockMvc.perform(post("/bookings")
+                        .with(usuario())
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body(2)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.codigoConfirmacion").value("GP-IDEM1234"));
+
+        verify(checkoutFacade, times(1)).checkout(eq(idCliente), any(CheckoutRequestDto.class));
+
+        mockMvc.perform(post("/bookings")
+                        .with(usuario())
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body(3)))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(409));
+    }
+
+    @Test
+    void checkout_IdempotencyKeyFormatoInvalido_Devuelve400() throws Exception {
+        mockMvc.perform(post("/bookings")
+                        .with(usuario())
+                        .header("Idempotency-Key", "clave invalida con espacios")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body(1)))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(400));
+
+        verifyNoInteractions(checkoutFacade);
+    }
+
+    @Test
+    void patchCancelYPay_ValidaIfMatchYDevuelveETag() throws Exception {
+        UUID idReserva = UUID.randomUUID();
+        ReservaResponseDto pagada = reserva(idReserva, "GP-ETAG0001", "2026-10-01T12:00:00Z");
+        ReservaResponseDto cancelada = new ReservaResponseDto(
+                idReserva, "GP-ETAG0001", "Cancelada", OffsetDateTime.parse("2026-10-01T12:00:00Z"),
+                new BigDecimal("1500.00"), true, true, false, false, pagada.idMetodoPago(),
+                pagada.metodoPago(), pagada.evento(), pagada.entradas(), pagada.habitaciones(), pagada.vuelos());
+
+        when(reservaService.obtener(idCliente, idReserva)).thenReturn(pagada);
+        when(reservaService.cancelar(idCliente, idReserva)).thenReturn(cancelada);
+        when(reservaService.pagar(idCliente, idReserva)).thenReturn(pagada);
+
+        String etagActual = ETagUtil.forBooking(pagada);
+
+        // GET incluye ETag
+        mockMvc.perform(get("/bookings/{idReserva}", idReserva).with(usuario()))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ETAG, etagActual));
+
+        // If-Match distinto -> 412
+        mockMvc.perform(patch("/bookings/{idReserva}/cancel", idReserva)
+                        .with(usuario())
+                        .header(HttpHeaders.IF_MATCH, "\"0000000000000000\""))
+                .andExpect(status().isPreconditionFailed())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(412));
+
+        // If-Match válido -> 200 con nuevo ETag
+        mockMvc.perform(patch("/bookings/{idReserva}/cancel", idReserva)
+                        .with(usuario())
+                        .header(HttpHeaders.IF_MATCH, etagActual))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ETAG, ETagUtil.forBooking(cancelada)))
+                .andExpect(jsonPath("$.data.estado").value("Cancelada"));
+
+        // PATCH /pay sin If-Match -> 200
+        mockMvc.perform(patch("/bookings/{idReserva}/pay", idReserva).with(usuario()))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ETAG, etagActual));
     }
 }

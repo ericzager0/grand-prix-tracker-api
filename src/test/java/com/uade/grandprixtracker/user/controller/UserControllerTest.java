@@ -7,10 +7,13 @@ import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.uade.grandprixtracker.auth.config.SecurityConfig;
+import com.uade.grandprixtracker.shared.http.ETagUtil;
 import com.uade.grandprixtracker.user.dto.UpdateUserProfileRequestDto;
 import com.uade.grandprixtracker.user.dto.UserProfileResponseDto;
 import com.uade.grandprixtracker.user.handler.UserHandler;
@@ -24,6 +27,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -229,9 +233,28 @@ class UserControllerTest {
         mockMvc.perform(get("/users/profile")
                         .with(jwt().jwt(j -> j.subject(idCliente.toString()))))
                 .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ETAG, ETagUtil.forUserProfile(responseDto)))
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.nombre").value("Max"))
                 .andExpect(jsonPath("$.data.email").value("max@redbull.com"))
                 .andExpect(jsonPath("$.data.color").value("#0B0B10"));
+    }
+
+    @Test
+    @DisplayName("PUT /users/profile con If-Match desactualizado retorna 412 Precondition Failed")
+    void testUpdateProfile_IfMatchMismatch_Returns412() throws Exception {
+        UUID idCliente = UUID.randomUUID();
+        UserProfileResponseDto current = new UserProfileResponseDto(
+                idCliente, "Max", "Verstappen", "max@redbull.com", "+31 6 12345678", new BigDecimal("11223344"), "#0B0B10");
+        when(userService.getProfile(idCliente)).thenReturn(current);
+
+        mockMvc.perform(put("/users/profile")
+                        .with(jwt().jwt(j -> j.subject(idCliente.toString())))
+                        .header(HttpHeaders.IF_MATCH, "\"deadbeefdeadbeef\"")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nombre\":\"Max\",\"apellido\":\"V\"}"))
+                .andExpect(status().isPreconditionFailed())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(412));
     }
 }
