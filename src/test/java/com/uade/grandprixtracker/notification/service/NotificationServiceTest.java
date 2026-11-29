@@ -113,6 +113,26 @@ class NotificationServiceTest {
     }
 
     @Test
+    void createNotification_conTipoNull_asignaSystemPorDefecto() {
+        CreateNotificationRequestDto dto = new CreateNotificationRequestDto(
+                userId,
+                "Aviso del Sistema",
+                "Mantenimiento programado",
+                null,
+                "/profile",
+                null
+        );
+
+        when(notificationRepository.save(any(Notification.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        NotificationResponseDto result = notificationService.createNotification(dto);
+
+        assertNotNull(result);
+        assertEquals(NotificationType.SYSTEM, result.tipo());
+        verify(notificationRepository, times(1)).save(any(Notification.class));
+    }
+
+    @Test
     void createForUser_usaElUsuarioRecibidoYNoElDelDto() {
         UUID otroUsuario = UUID.randomUUID();
         CreateNotificationRequestDto dto = new CreateNotificationRequestDto(

@@ -10,6 +10,7 @@ import com.uade.grandprixtracker.booking.dto.CheckoutRequestDto.EntradaItem;
 import com.uade.grandprixtracker.booking.dto.CheckoutRequestDto.HabitacionItem;
 import com.uade.grandprixtracker.booking.dto.CheckoutRequestDto.VueloItem;
 import com.uade.grandprixtracker.booking.dto.ReservaResponseDto;
+import com.uade.grandprixtracker.booking.event.CompraConfirmadaEvent;
 import com.uade.grandprixtracker.booking.model.Reserva;
 import com.uade.grandprixtracker.booking.repository.ReservaRepository;
 import com.uade.grandprixtracker.event.model.Circuito;
@@ -159,6 +160,7 @@ class CheckoutFacadeTest {
         assertSame(evento, guardada.getValue().getEvento());
         assertFalse(response.incluyeTransporte());
         assertFalse(guardada.getValue().isIncluyeTransporte());
+        verify(eventPublisher).publishEvent(any(CompraConfirmadaEvent.class));
     }
 
     @Test
@@ -256,6 +258,30 @@ class CheckoutFacadeTest {
 
         assertThrows(IllegalArgumentException.class, () -> checkoutFacade.checkout(idCliente, request));
         verifyNoInteractions(paymentService, hotelService);
+    }
+
+    @Test
+    void checkout_EstadiaExactamenteEnElTopeMaxNoches_PermiteCheckout() {
+        stubClienteYEvento();
+        when(paymentService.cobrar(cliente, pago)).thenReturn(metodoPago);
+        when(reservaRepository.save(any(Reserva.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Hotel hotel = new Hotel(UUID.randomUUID(), idCiudad, "Hotel Tope");
+        HabitacionHotel hab = new HabitacionHotel(UUID.randomUUID(), hotel, "Doble", new BigDecimal("100.00"), 5);
+        LocalDate checkIn = LocalDate.of(2026, 11, 1);
+        LocalDate checkOut = checkIn.plusDays(CheckoutRequestDto.MAX_NOCHES);
+        when(hotelService.reservar(idCiudad, hab.getIdHabitacion())).thenReturn(hab);
+
+        CheckoutRequestDto request = new CheckoutRequestDto(
+                idEvento, null,
+                List.of(new HabitacionItem(hab.getIdHabitacion(), checkIn, checkOut)),
+                null, pago);
+
+        ReservaResponseDto response = checkoutFacade.checkout(idCliente, request);
+
+        assertEquals(1, response.habitaciones().size());
+        assertEquals(CheckoutRequestDto.MAX_NOCHES, response.habitaciones().getFirst().cantidadNoches());
+        verify(eventPublisher).publishEvent(any(CompraConfirmadaEvent.class));
     }
 
     @Test

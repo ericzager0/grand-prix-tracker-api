@@ -222,6 +222,9 @@
 						<param>com.uade.grandprixtracker.payment.service.*</param>
 						<param>com.uade.grandprixtracker.ticket.service.*</param>
 						<param>com.uade.grandprixtracker.user.service.*</param>
+						<param>com.uade.grandprixtracker.*.model.*</param>
+						<param>com.uade.grandprixtracker.notification.strategy.*</param>
+						<param>com.uade.grandprixtracker.ticket.client.*</param>
 					</targetClasses>
 					<targetTests>
 						<param>com.uade.grandprixtracker.*Test</param>

@@ -102,7 +102,7 @@ services:
   # ------------------------------------------------------------------------
   frontend:
     build:
-      context: https://github.com/ericzager0/grand-prix-tracker-web.git#main
+      context: https://github.com/ericzager0/grand-prix-tracker-web.git#v1.0-testing
       dockerfile_inline: |
         FROM node:24-alpine
         WORKDIR /app

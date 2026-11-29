@@ -18,8 +18,12 @@ RUN mvn clean package -DskipTests
 FROM eclipse-temurin:25-jre
 WORKDIR /app
 
+RUN groupadd --system appgroup && useradd --system --gid appgroup appuser
+
 # Copiar el JAR generado desde la etapa de compilación
-COPY --from=build /app/target/*.jar app.jar
+COPY --from=build --chown=appuser:appgroup /app/target/*.jar app.jar
+
+USER appuser
 
 # Optimización estricta de memoria para el plan Free de Render (512 MB RAM):
 # -XX:+UseSerialGC: Recolector de basura serial, mínimo overhead de memoria y threads.

@@ -334,6 +334,120 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /notifications/events/offer:
+    post:
+      tags: [Notifications]
+      summary: Disparar evento de simulación de oferta promocional (Pub/Sub o unicast)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                description:
+                  type: string
+                discountPercent:
+                  type: integer
+                userId:
+                  type: string
+                  format: uuid
+                destinationUrl:
+                  type: string
+      responses:
+        '200':
+          description: Evento de oferta publicado correctamente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /notifications/events/booking-confirmed:
+    post:
+      tags: [Notifications]
+      summary: Disparar evento de simulación de confirmación de reserva
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                userId:
+                  type: string
+                  format: uuid
+                eventName:
+                  type: string
+                quantity:
+                  type: integer
+                totalUsd:
+                  type: number
+      responses:
+        '200':
+          description: Evento de confirmación de reserva publicado correctamente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /notifications/events/purchase-status:
+    post:
+      tags: [Notifications]
+      summary: Disparar evento de simulación de cambio de estado de compra
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                userId:
+                  type: string
+                  format: uuid
+                itemName:
+                  type: string
+                previousStatus:
+                  type: string
+                newStatus:
+                  type: string
+                amountUsd:
+                  type: number
+      responses:
+        '200':
+          description: Evento de estado de compra publicado correctamente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /ws/events.wsdl:
+    get:
+      tags: [Events]
+      summary: Obtener contrato WSDL 1.1 del servicio SOAP de eventos F1
+      responses:
+        '200':
+          description: Documento WSDL XML del servicio SOAP
+          content:
+            text/xml:
+              schema:
+                type: string
   /users/profile:
     get:
       tags: [Users]

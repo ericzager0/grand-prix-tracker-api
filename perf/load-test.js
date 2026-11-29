@@ -4,7 +4,8 @@ import { check, sleep } from 'k6';
 const BASE_URL = (__ENV.BASE_URL || 'http://localhost:8080').replace(/\/+$/, '');
 const AUTH_TOKEN = __ENV.AUTH_TOKEN || '';
 const BOOKING_PAYLOAD = __ENV.BOOKING_PAYLOAD || '';
-const FALLBACK_EVENT_ID = '11111111-1111-4111-8111-111111111111';
+const FALLBACK_EVENT_ID = '992ae124-3d59-4adb-9fd2-f0e825c605e8';
+const DEFAULT_TICKET_ID = '55555555-0000-4000-8000-000000000001';
 
 export const options = {
   vus: Number(__ENV.K6_VUS || 50),
@@ -60,8 +61,8 @@ export default function () {
     const payload =
       BOOKING_PAYLOAD ||
       JSON.stringify({
-        idEvento: eventId,
-        entradas: [],
+        idEvento: FALLBACK_EVENT_ID,
+        entradas: [{ idEntrada: DEFAULT_TICKET_ID, cantidad: 1 }],
         habitaciones: [],
         vuelos: [],
         pago: {

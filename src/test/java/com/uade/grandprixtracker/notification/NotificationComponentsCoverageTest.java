@@ -1,6 +1,7 @@
 package com.uade.grandprixtracker.notification;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
@@ -49,9 +50,12 @@ class NotificationComponentsCoverageTest {
         NotificationPayload anon = new NotificationPayload(
                 null, "Aviso", "Sin destino", NotificationType.SYSTEM, null, null, DeliveryMode.POINT_TO_POINT);
 
-        channel.send(pubSub);
-        channel.send(unicast);
-        channel.send(anon);
+        assertThatCode(() -> channel.send(pubSub)).doesNotThrowAnyException();
+        assertThatCode(() -> channel.send(unicast)).doesNotThrowAnyException();
+        assertThatCode(() -> channel.send(anon)).doesNotThrowAnyException();
+        assertThat(pubSub.isPubSub()).isTrue();
+        assertThat(unicast.isPubSub()).isFalse();
+        assertThat(anon.userId()).isNull();
     }
 
     @Test
