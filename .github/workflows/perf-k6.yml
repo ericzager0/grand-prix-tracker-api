@@ -1,0 +1,82 @@
+name: Performance Load Test (k6)
+
+on:
+  workflow_dispatch:
+    inputs:
+      vus:
+        description: 'Virtual Users'
+        required: false
+        default: '50'
+        type: string
+      duration:
+        description: 'Test duration (e.g. 1m, 5m)'
+        required: false
+        default: '5m'
+        type: string
+      auth_token:
+        description: 'Optional Bearer JWT for POST /bookings'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  k6-load-test:
+    name: k6 Load Test (Backend Stack)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v4
+
+      - name: Levantar stack mínimo (Postgres + WireMock + Backend)
+        run: docker compose up -d --build postgres ticketing-mock backend
+
+      - name: Esperar readiness del Backend (http://localhost:8080/events)
+        run: |
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:8080/events > /dev/null; then
+              echo "Backend listo en intento $i"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Timeout esperando readiness del backend"
+          docker compose logs backend
+          exit 1
+
+      - name: Preparar directorio de reportes k6
+        run: mkdir -p perf-results && chmod 777 perf-results
+
+      - name: Ejecutar prueba de carga con k6
+        env:
+          K6_VUS: ${{ inputs.vus }}
+          K6_DURATION: ${{ inputs.duration }}
+          AUTH_TOKEN: ${{ inputs.auth_token }}
+        run: |
+          if [ -n "$AUTH_TOKEN" ]; then
+            echo "::add-mask::$AUTH_TOKEN"
+          fi
+          docker run --rm --network host \
+            -v "$PWD/perf:/perf:ro" \
+            -v "$PWD/perf-results:/perf-results" \
+            -w / \
+            -e BASE_URL=http://localhost:8080 \
+            -e K6_VUS="$K6_VUS" \
+            -e K6_DURATION="$K6_DURATION" \
+            -e AUTH_TOKEN="$AUTH_TOKEN" \
+            grafana/k6:latest run /perf/load-test.js
+
+      - name: Publicar reportes de carga k6
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: k6-load-test-report
+          path: perf-results/
+          retention-days: 14
+
+      - name: Bajar stack Docker Compose
+        if: always()
+        run: docker compose down -v

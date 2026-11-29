@@ -31,3 +31,7 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### Performance & DAST Reports ###
+perf-results/
+zap-results/
